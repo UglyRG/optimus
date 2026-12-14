@@ -989,6 +989,7 @@ function BetlogPage({ onBack }) {
     returnAmount: "0", selection: "", odds: "", market: "", match: "", score: "", outcomeType: "single", legs: "1",
   };
   const [bets, setBets] = useState([]);
+  const [exportFormat, setExportFormat] = useState("csv");
   const [form, setForm] = useState(emptyBet);
   const [showManual, setShowManual] = useState(false);
   const [range, setRange] = useState("month");
@@ -1110,6 +1111,19 @@ function BetlogPage({ onBack }) {
 
       <HistoryPanel
         title="Bet history"
+        actions={(
+          <>
+            <Field label="Export format">
+              <select value={exportFormat} onChange={(event) => setExportFormat(event.target.value)}>
+                <option value="csv">CSV</option>
+                <option value="json">JSON</option>
+              </select>
+            </Field>
+            <button className="button button-secondary" type="button" disabled={!bets.length} onClick={() => exportBetlogHistory(bets, exportFormat)}>
+              <Download size={16} aria-hidden="true" /> Export all
+            </button>
+          </>
+        )}
         count={`${bets.length} saved bet row${bets.length === 1 ? "" : "s"}${bets.length ? ` · showing ${paged.start + 1}-${paged.end}.` : "."}`}
         groupOptions={[["month", "Month"], ["status", "Status"], ["betType", "Bet type"], ["none", "None"]]}
         groupBy={groupBy}
@@ -3324,7 +3338,7 @@ function ScopedMessage({ message }) {
   return <p className={`${message.type === "success" ? "success" : "error"} is-visible`}>{message.text}</p>;
 }
 
-function HistoryPanel({ title, count, groupOptions, groupBy, onGroupBy, pageSize, onPageSize, page, totalPages, onPage, children }) {
+function HistoryPanel({ title, count, actions, groupOptions, groupBy, onGroupBy, pageSize, onPageSize, page, totalPages, onPage, children }) {
   return (
     <section className="result-panel">
       <div className="result-head">
@@ -3340,6 +3354,7 @@ function HistoryPanel({ title, count, groupOptions, groupBy, onGroupBy, pageSize
               <option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="all">All</option>
             </select>
           </Field>
+          {actions}
         </div>
       </div>
       <div className="padelog-table-wrap">{children}</div>
@@ -4100,6 +4115,8 @@ function summarizeBetlogBets(bets) {
     profit,
     roi: stake ? Math.round((profit / stake) * 1000) / 10 : 0,
     winRate: settled.length ? Math.round((wins / settled.length) * 100) : 0,
+    open: uniqueBets.length - settled.length,
+    avgOdds: bets.length ? bets.reduce((sum, bet) => sum + Number(bet.odds), 0) / bets.length : 0,
   };
 }
 
@@ -4228,11 +4245,32 @@ function parsePadelogCsv(text) {
   }));
 }
 
+const betlogCsvColumns = {
+  date: "date", time: "time", bet_id: "betId", bet_type: "betType", stake: "stake",
+  free_bet: "freeBet", status: "status", return_amount: "returnAmount", selection: "selection",
+  odds: "odds", market: "market", match: "match", score: "score", outcome_type: "outcomeType", legs: "legs",
+};
+
 function parseBetlogCsv(text) {
-  return parseCsvRowsWithRequiredHeaders(text, ["date", "time", "bet_id", "bet_type", "stake", "free_bet", "status", "return_amount", "selection", "odds", "market", "match", "score", "outcome_type", "legs"]).map((row) => ({
-    date: row.date, time: row.time, betId: row.bet_id, betType: row.bet_type, stake: row.stake, freeBet: row.free_bet, status: row.status,
-    returnAmount: row.return_amount, selection: row.selection, odds: row.odds, market: row.market, match: row.match, score: row.score, outcomeType: row.outcome_type, legs: row.legs,
-  }));
+  return parseCsvRowsWithRequiredHeaders(text, Object.keys(betlogCsvColumns)).map((row) =>
+    Object.fromEntries(Object.entries(betlogCsvColumns).map(([header, key]) => [key, row[header]]))
+  );
+}
+
+function exportBetlogHistory(bets, format) {
+  const name = `betlog-history-${localDateInputValue()}`;
+  if (format === "json") {
+    downloadTextFile(JSON.stringify({ bets }, null, 2), `${name}.json`, "application/json");
+    return;
+  }
+
+  const keys = Object.values(betlogCsvColumns);
+  const rows = bets.map((bet) => keys.map((key) => {
+    const value = String(bet[key] ?? "");
+    return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+  }).join(","));
+  const csv = [Object.keys(betlogCsvColumns).join(","), ...rows].join("\r\n");
+  downloadTextFile("\uFEFF" + csv, `${name}.csv`, "text/csv;charset=utf-8");
 }
 
 function parseCsvRowsWithRequiredHeaders(text, requiredHeaders, options = {}) {
@@ -4281,7 +4319,7 @@ function padelogTemplate() {
 
 function betlogTemplate() {
   return [
-    "date,time,bet_id,bet_type,stake,free_bet,status,return_amount,selection,odds,market,match,score,outcome_type,legs",
+    Object.keys(betlogCsvColumns).join(","),
     "2026-05-15,22:57,20020850127,Μονό,5.00,false,Χαμένο,0.00,Ααράου,2.55,Επόμενο Γκολ (Γκολ 5),Ααράου - Ιβερντόν,2-2,single,1",
   ].join("\n") + "\n";
 }

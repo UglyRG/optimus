@@ -6,6 +6,7 @@ import csv
 import html
 import io
 import re
+import urllib.error
 import urllib.request
 import time
 import unicodedata
@@ -2123,11 +2124,20 @@ def fetch_anthropic_message(system: str, user: str, settings: Settings, max_toke
     try:
         with urllib.request.urlopen(request, timeout=90) as response:
             payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = f"HTTP {exc.code}"
+        try:
+            message = json.loads(exc.read(8192)).get("error", {}).get("message")
+            if isinstance(message, str) and message.strip():
+                detail += f" – {message.strip()[:300]}"
+        except (ValueError, AttributeError, OSError):
+            pass
+        raise bad_request(f"Anthropic request failed ({detail}).") from exc
     except Exception as exc:
-        raise bad_request(f"Could not answer with Knowledge Expert: {exc}") from exc
+        raise bad_request(f"Anthropic request failed: {exc}") from exc
     text = extract_anthropic_text(payload).strip()
     if not text:
-        raise bad_request("Anthropic returned an empty Knowledge Expert response.")
+        raise bad_request("Anthropic returned an empty response.")
     return text
 
 

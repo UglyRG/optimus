@@ -632,10 +632,40 @@ def summarize_padelog_performance(matches: list[dict[str, Any]]) -> dict[str, An
     return {"matches": len(matches), "resultBreakdown": count_by(matches, "result"), "clubs": count_by(matches, "club"), "teammates": count_by(matches, "teammate")}
 
 
+def betlog_metrics(bets: list[dict[str, Any]]) -> dict[str, Any]:
+    stake = sum(bet["stake"] for bet in bets)
+    returns = sum(bet["returnAmount"] for bet in bets)
+    settled = [bet for bet in bets if bet["status"].lower() != "open"]
+    return {
+        "bets": len(bets),
+        "stake": round(stake, 2),
+        "returns": round(returns, 2),
+        "profit": round(returns - stake, 2),
+        "maxStake": max((bet["stake"] for bet in bets), default=0),
+        "open": len(bets) - len(settled),
+        "settledProfit": round(sum(bet["returnAmount"] - bet["stake"] for bet in settled), 2),
+        "wins": sum(bet["returnAmount"] > bet["stake"] for bet in settled),
+    }
+
+
 def summarize_betlog_performance(bets: list[dict[str, Any]]) -> dict[str, Any]:
-    stake = sum(float(bet.get("stake") or 0) for bet in bets)
-    returns = sum(float(bet.get("returnAmount") or 0) for bet in bets)
-    return {"rows": len(bets), "stake": stake, "returns": returns, "profit": round(returns - stake, 2), "statusBreakdown": count_by(bets, "status")}
+    # Match the dashboard's first row per bet ID for multi-leg bets.
+    unique = {}
+    for bet in bets:
+        unique.setdefault(bet["betId"] or bet["id"], bet)
+
+    months = {}
+    singles, combos = [], []
+    for bet in unique.values():
+        months.setdefault(bet["date"][:7], []).append(bet)
+        (combos if bet["legs"] > 1 else singles).append(bet)
+    return {
+        "selections": len(bets),
+        "overall": betlog_metrics(list(unique.values())),
+        "singleLeg": betlog_metrics(singles),
+        "multiLeg": betlog_metrics(combos),
+        "recentMonths": {month: betlog_metrics(months[month]) for month in sorted(months, reverse=True)[:12]},
+    }
 
 
 def count_by(rows: list[dict[str, Any]], key: str) -> dict[str, int]:
@@ -658,8 +688,8 @@ def analyze_padelog_performance(matches: list[dict[str, Any]], settings: Setting
 def analyze_betlog_performance(bets: list[dict[str, Any]], settings: Settings) -> dict[str, Any]:
     if not bets:
         raise bad_request("Add at least one Betlog row before asking for AI insights.")
-    system = "You are a concise betting performance analyst focused on risk discipline. Return exactly 5 short bullets and do not encourage more betting."
-    user = json.dumps({"generatedAt": now_iso(), "summary": summarize_betlog_performance(bets), "bets": bets}, indent=2)
+    system = "You are a concise betting performance analyst focused on risk discipline. Use only the supplied metrics. Profit includes open stakes, so use settledProfit for realized results. Return exactly 5 short bullets and do not encourage more betting."
+    user = json.dumps({"generatedAt": now_iso(), "summary": summarize_betlog_performance(bets)})
     insight = fetch_anthropic_message(system, user, settings, max_tokens=360)
     return {"id": str(uuid.uuid4()), "toolId": "betlog", "model": model_names(settings)["chat"], "generatedAt": now_iso(), "sourceRecordCount": len(bets), "insight": insight}
 
